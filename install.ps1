@@ -29,8 +29,10 @@ try {
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 if (($userPath -split ';') -notcontains $dir) {
     [Environment]::SetEnvironmentVariable('Path', "$userPath;$dir", 'User')
-    $env:Path += ";$dir"
     Write-Host "Added $dir to your user PATH (open a new terminal to use it everywhere)."
+}
+if (($env:Path -split ';' ) -notcontains $dir) {
+    $env:Path += ";$dir"
 }
 & $exe --version
 Write-Host 'Installed. Try:  ossm init'
