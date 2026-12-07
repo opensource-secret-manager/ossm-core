@@ -11,11 +11,11 @@ C:\secrets\react-hello-project\secrets.ossm
 ## 설치 (Windows)
 
 ```powershell
-irm https://github.com/OWNER/ossm/releases/latest/download/install.ps1 | iex
+irm https://github.com/opensource-secret-manager/ossm-core/releases/latest/download/install.ps1 | iex
 ```
 
-또는 [Releases](https://github.com/OWNER/ossm/releases)에서 `ossm.exe`를 받아 PATH에 두세요.
-Rust가 있다면: `cargo install --git https://github.com/OWNER/ossm`
+또는 [Releases](https://github.com/opensource-secret-manager/ossm-core/releases)에서 `ossm.exe`를 받아 PATH에 두세요.
+Rust가 있다면: `cargo install --git https://github.com/opensource-secret-manager/ossm-core`
 
 ## 사용법
 

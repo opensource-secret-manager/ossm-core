@@ -1,7 +1,7 @@
 # OSSM installer — downloads the latest ossm.exe and adds it to your user PATH.
-# Usage:  irm https://github.com/OWNER/ossm/releases/latest/download/install.ps1 | iex
+# Usage:  irm https://github.com/opensource-secret-manager/ossm-core/releases/latest/download/install.ps1 | iex
 $ErrorActionPreference = 'Stop'
-$repo = if ($env:OSSM_REPO) { $env:OSSM_REPO } else { 'OWNER/ossm' }
+$repo = if ($env:OSSM_REPO) { $env:OSSM_REPO } else { 'opensource-secret-manager/ossm-core' }
 $dir  = Join-Path $env:LOCALAPPDATA 'ossm\bin'
 $exe  = Join-Path $dir 'ossm.exe'
 $base = "https://github.com/$repo/releases/latest/download"
