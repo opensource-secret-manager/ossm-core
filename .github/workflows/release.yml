@@ -1,0 +1,29 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --release
+      - run: cargo build --release
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item target/release/ossm.exe dist/ossm.exe
+          Copy-Item install.ps1 dist/install.ps1
+          Compress-Archive -Path target/release/ossm.exe, README.md -DestinationPath dist/ossm-windows-x64.zip
+          Get-FileHash dist/ossm.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  ossm.exe" } | Set-Content dist/ossm.exe.sha256
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

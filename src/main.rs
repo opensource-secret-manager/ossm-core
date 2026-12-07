@@ -1,0 +1,110 @@
+mod store;
+mod replace;
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+
+#[derive(Parser)]
+#[command(name = "ossm", version, about = "Open Source Secret Manager — mask secrets in your project with [[MASKED-UUID]] tokens")]
+struct Cli {
+    /// Project name (default: current folder name)
+    #[arg(long, global = true)]
+    project: Option<String>,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Create <drive>:\secrets\<project>\secrets.ossm
+    Init,
+    /// Register a secret value and generate its [[MASKED-UUID]] token
+    Add { value: String },
+    /// Replace secret values with tokens
+    Mask(Target),
+    /// Replace tokens with the original secret values
+    Unmask(Target),
+    /// List registered secrets (values partially hidden)
+    List,
+}
+
+#[derive(clap::Args)]
+struct Target {
+    /// Folder or file to process
+    #[arg(short = 'f', long = "file", default_value = ".")]
+    path: PathBuf,
+    /// Show what would change without writing
+    #[arg(long)]
+    dry_run: bool,
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("error: {e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<()> {
+    let cli = Cli::parse();
+    let project = match cli.project {
+        Some(p) => p,
+        None => std::env::current_dir()?
+            .file_name()
+            .context("cannot determine project name from current folder; use --project")?
+            .to_string_lossy()
+            .into_owned(),
+    };
+    let path = store::store_path(&project)?;
+
+    match cli.cmd {
+        Cmd::Init => {
+            let created = store::init(&path)?;
+            println!("{} {}", if created { "created" } else { "exists " }, path.display());
+        }
+        Cmd::Add { value } => {
+            let mut s = store::Store::load(&path)?;
+            let (token, new) = s.add(&value)?;
+            if new {
+                s.save()?;
+                println!("added   {token}");
+            } else {
+                println!("exists  {token}");
+            }
+        }
+        Cmd::Mask(t) => run_replace(&path, t, replace::Direction::Mask)?,
+        Cmd::Unmask(t) => run_replace(&path, t, replace::Direction::Unmask)?,
+        Cmd::List => {
+            let s = store::Store::load(&path)?;
+            println!("{}  ({} secrets)", path.display(), s.entries.len());
+            for (k, v) in &s.entries {
+                println!("{}\t{v}", store::hide(k));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn run_replace(store_path: &std::path::Path, t: Target, dir: replace::Direction) -> Result<()> {
+    let s = store::Store::load(store_path)?;
+    if s.entries.is_empty() {
+        println!("no secrets registered — run `ossm add <value>` first");
+        return Ok(());
+    }
+    let start = std::time::Instant::now();
+    let report = replace::run(&s.entries, &t.path, dir, t.dry_run)?;
+    for (file, n) in &report.changed {
+        let shown = file.strip_prefix(&t.path).unwrap_or(file);
+        println!("{}{}  ({n})", if t.dry_run { "would change " } else { "" }, shown.display());
+    }
+    println!(
+        "{} {} replacements in {} files ({} scanned, {:.0?})",
+        if t.dry_run { "[dry-run]" } else { "done:" },
+        report.changed.iter().map(|(_, n)| n).sum::<usize>(),
+        report.changed.len(),
+        report.scanned,
+        start.elapsed()
+    );
+    Ok(())
+}
