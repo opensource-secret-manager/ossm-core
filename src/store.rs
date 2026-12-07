@@ -1,22 +1,41 @@
 use anyhow::{bail, Context, Result};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const HEADER: &str = "# OSSM secrets v2 — quoted values; double embedded quotes. Keep this file out of your repo.\n";
 
 /// `<drive root>\secrets\<project>\secrets.ossm`, or `$OSSM_HOME\<project>\secrets.ossm`.
 pub fn store_path(project: &str) -> Result<PathBuf> {
-    if project.is_empty() || project.contains(['/', '\\']) || project == ".." {
+    if project.is_empty() || project.contains(['/', '\\']) || project == ".." || project == "." {
         bail!("invalid project name: {project:?}");
     }
     let root = match std::env::var_os("OSSM_HOME") {
         Some(h) => PathBuf::from(h),
-        None => {
-            let cwd = std::env::current_dir()?;
-            cwd.ancestors().last().unwrap_or(&cwd).join("secrets")
-        }
+        None => default_root()?,
     };
     Ok(root.join(project).join("secrets.ossm"))
+}
+
+#[cfg(windows)]
+fn default_root() -> Result<PathBuf> {
+    // Keep existing Windows stores discoverable.
+    let cwd = std::env::current_dir()?;
+    Ok(cwd.ancestors().last().unwrap_or(&cwd).join("secrets"))
+}
+
+#[cfg(not(windows))]
+fn default_root() -> Result<PathBuf> {
+    #[cfg(not(target_os = "macos"))]
+    if let Some(data) = std::env::var_os("XDG_DATA_HOME").filter(|p| Path::new(p).is_absolute()) {
+        return Ok(PathBuf::from(data).join("ossm"));
+    }
+    let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).context("HOME is not set; set OSSM_HOME")?;
+    #[cfg(target_os = "macos")]
+    let root = PathBuf::from(home).join("Library/Application Support/ossm");
+    #[cfg(not(target_os = "macos"))]
+    let root = PathBuf::from(home).join(".local/share/ossm");
+    Ok(root)
 }
 
 pub fn init(path: &Path) -> Result<bool> {
@@ -25,7 +44,23 @@ pub fn init(path: &Path) -> Result<bool> {
     }
     fs::create_dir_all(path.parent().unwrap())
         .with_context(|| format!("creating {}", path.parent().unwrap().display()))?;
-    fs::write(path, HEADER)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path.parent().unwrap(), fs::Permissions::from_mode(0o700))?;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    match options.open(path) {
+        Ok(mut file) => file.write_all(HEADER.as_bytes())?,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(e) => return Err(e.into()),
+    }
     Ok(true)
 }
 
@@ -86,7 +121,7 @@ impl Store {
             out.push_str(v);
             out.push('\n');
         }
-        crate::atomic::write(&self.path, out.as_bytes())?;
+        crate::atomic::write_private(&self.path, out.as_bytes())?;
         Ok(())
     }
 }

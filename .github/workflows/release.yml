@@ -1,29 +1,83 @@
 name: release
-
 on:
   push:
-    tags: ["v*"]
-
+    tags: ['v*']
 permissions:
-  contents: write
-
+  contents: read
 jobs:
   build:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: ossm-windows-x64.exe
+            exe: ossm.exe
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            asset: ossm-linux-x64
+            exe: ossm
+          - os: macos-15
+            target: aarch64-apple-darwin
+            asset: ossm-macos-arm64
+            exe: ossm
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            asset: ossm-macos-x64
+            exe: ossm
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --release
-      - run: cargo build --release
-      - name: Package
+        with:
+          targets: ${{ matrix.target }}
+      - name: Check tag matches Cargo version
         shell: pwsh
         run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag and Cargo version do not match' }
+      - run: cargo test --locked --release --target ${{ matrix.target }}
+      - run: cargo build --locked --release --target ${{ matrix.target }}
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tests/install.ps1
+      - if: runner.os != 'Windows'
+        run: sh -n install.sh && sh tests/install.sh
+      - name: Package binary and checksum
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+          ASSET: ${{ matrix.asset }}
+          EXE: ${{ matrix.exe }}
+        run: |
           New-Item -ItemType Directory dist | Out-Null
-          Copy-Item target/release/ossm.exe dist/ossm.exe
-          Copy-Item install.ps1 dist/install.ps1
-          Compress-Archive -Path target/release/ossm.exe, README.md -DestinationPath dist/ossm-windows-x64.zip
-          Get-FileHash dist/ossm.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  ossm.exe" } | Set-Content dist/ossm.exe.sha256
+          Copy-Item "target/$env:TARGET/release/$env:EXE" "dist/$env:ASSET"
+          $hash = (Get-FileHash "dist/$env:ASSET" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $env:ASSET" | Set-Content "dist/$env:ASSET.sha256" -Encoding ascii
+          if ($env:RUNNER_OS -eq 'Windows') {
+            Copy-Item "dist/$env:ASSET" dist/ossm.exe
+            "$hash  ossm.exe" | Set-Content dist/ossm.exe.sha256 -Encoding ascii
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: cp install.ps1 install.sh dist/
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+          fail_on_unmatched_files: true
           generate_release_notes: true

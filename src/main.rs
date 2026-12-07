@@ -5,6 +5,7 @@ mod atomic;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
+use std::io::Read;
 
 #[derive(Parser)]
 #[command(name = "ossm", version, about = "Open Source Secret Manager — mask secrets in your project with [[MASKED-UUID]] tokens")]
@@ -18,10 +19,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Create <drive>:\secrets\<project>\secrets.ossm
+    /// Create the project secret store in the platform's data directory
     Init,
     /// Register a secret value and generate its [[MASKED-UUID]] token
-    Add { value: String },
+    Add {
+        #[arg(required_unless_present = "stdin", conflicts_with = "stdin")]
+        value: Option<String>,
+        /// Read the exact secret from stdin instead of exposing it in process arguments
+        #[arg(long)]
+        stdin: bool,
+    },
     /// Replace secret values with tokens
     Mask(Target),
     /// Replace tokens with the original secret values
@@ -64,7 +71,15 @@ fn run() -> Result<()> {
             let created = store::init(&path)?;
             println!("{} {}", if created { "created" } else { "exists " }, path.display());
         }
-        Cmd::Add { value } => {
+        Cmd::Add { value, stdin } => {
+            let value = if stdin {
+                let mut input = String::new();
+                std::io::stdin().take(1024 * 1024 + 1).read_to_string(&mut input)?;
+                anyhow::ensure!(input.len() <= 1024 * 1024, "secret input exceeds 1 MiB");
+                input
+            } else {
+                value.context("secret value is required")?
+            };
             let mut s = store::Store::load(&path)?;
             let (token, new) = s.add(&value)?;
             if new {

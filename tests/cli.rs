@@ -154,6 +154,56 @@ fn errors_without_init() {
 use predicates::prelude::*;
 
 #[test]
+fn stdin_registration_preserves_exact_value() {
+    let e = Env::new();
+    e.ossm().arg("init").assert().success();
+    e.ossm().args(["add", "--stdin"]).write_stdin("#stdin \"secret\"").assert().success();
+    e.write("a.txt", b"#stdin \"secret\"");
+    e.ossm().arg("mask").assert().success();
+    assert!(!e.read("a.txt").contains("stdin"));
+    e.ossm().arg("unmask").assert().success();
+    assert_eq!(e.read("a.txt"), "#stdin \"secret\"");
+    e.ossm().args(["add", "--stdin", "value"]).assert().failure();
+    e.ossm().args(["add", "--stdin"]).write_stdin("line\nbreak").assert().failure();
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_store_permissions_are_private_after_init_and_save() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = Env::new();
+    e.ossm().arg("init").assert().success();
+    assert_eq!(fs::metadata(e.store()).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(fs::metadata(e.store().parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+    fs::set_permissions(e.store(), fs::Permissions::from_mode(0o644)).unwrap();
+    e.ossm().args(["add", "secret"]).assert().success();
+    assert_eq!(fs::metadata(e.store()).unwrap().permissions().mode() & 0o777, 0o600);
+}
+
+#[cfg(unix)]
+#[test]
+fn default_unix_store_uses_user_data_directory() {
+    let e = Env::new();
+    let mut cmd = e.ossm();
+    cmd.env_remove("OSSM_HOME").env_remove("XDG_DATA_HOME").env("HOME", e.home.path());
+    cmd.arg("init").assert().success();
+    #[cfg(target_os = "macos")]
+    let relative = "Library/Application Support/ossm/react-hello-project/secrets.ossm";
+    #[cfg(not(target_os = "macos"))]
+    let relative = ".local/share/ossm/react-hello-project/secrets.ossm";
+    assert!(e.home.path().join(relative).exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_store_respects_xdg_data_home() {
+    let e = Env::new();
+    e.ossm().env_remove("OSSM_HOME").env("XDG_DATA_HOME", e.home.path())
+        .arg("init").assert().success();
+    assert!(e.home.path().join("ossm/react-hello-project/secrets.ossm").exists());
+}
+
+#[test]
 fn quoted_secrets_roundtrip() {
     let e = Env::new();
     e.ossm().arg("init").assert().success();
