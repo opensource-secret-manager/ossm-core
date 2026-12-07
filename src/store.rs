@@ -2,7 +2,7 @@ use anyhow::{bail, Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const HEADER: &str = "# OSSM secrets — <original>\\t<token>, one per line. Keep this file out of your repo.\n";
+const HEADER: &str = "# OSSM secrets v2 — quoted values; double embedded quotes. Keep this file out of your repo.\n";
 
 /// `<drive root>\secrets\<project>\secrets.ossm`, or `$OSSM_HOME\<project>\secrets.ossm`.
 pub fn store_path(project: &str) -> Result<PathBuf> {
@@ -39,6 +39,7 @@ impl Store {
         let text = fs::read_to_string(path)
             .with_context(|| format!("{} not found — run `ossm init` first", path.display()))?;
         let mut entries = Vec::new();
+        let quoted = text.lines().next() == Some(HEADER.trim_end());
         for (i, line) in text.lines().enumerate() {
             let line = line.strip_suffix('\r').unwrap_or(line);
             if line.is_empty() || line.starts_with('#') {
@@ -47,7 +48,15 @@ impl Store {
             let (k, v) = line
                 .rsplit_once('\t')
                 .with_context(|| format!("{}:{}: expected <original>\\t<token>", path.display(), i + 1))?;
-            entries.push((k.to_string(), v.to_string()));
+            let key = if quoted {
+                unquote(k).with_context(|| format!("{}:{}: invalid quoted value", path.display(), i + 1))?
+            } else {
+                k.to_string()
+            };
+            if key.is_empty() {
+                bail!("{}:{}: empty secret", path.display(), i + 1);
+            }
+            entries.push((key, v.to_string()));
         }
         Ok(Store { path: path.to_path_buf(), entries })
     }
@@ -70,21 +79,38 @@ impl Store {
     pub fn save(&self) -> Result<()> {
         let mut out = String::from(HEADER);
         for (k, v) in &self.entries {
-            out.push_str(k);
+            out.push('"');
+            out.push_str(&k.replace('"', "\"\""));
+            out.push('"');
             out.push('\t');
             out.push_str(v);
             out.push('\n');
         }
-        let tmp = self.path.with_extension("ossm.tmp");
-        fs::write(&tmp, out)?;
-        fs::rename(&tmp, &self.path)?;
+        crate::atomic::write(&self.path, out.as_bytes())?;
         Ok(())
     }
 }
 
 /// Show the first two characters, hide the rest.
 pub fn hide(s: &str) -> String {
+    if s.chars().count() <= 2 {
+        return s.to_string();
+    }
     let mut out: String = s.chars().take(2).collect();
     out.extend(std::iter::repeat_n('*', s.chars().count().saturating_sub(2).max(3)));
     out
+}
+
+fn unquote(value: &str) -> Result<String> {
+    let inner = value.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+        .context("expected a quoted value")?;
+    let mut chars = inner.chars();
+    let mut result = String::new();
+    while let Some(c) = chars.next() {
+        if c == '"' && chars.next() != Some('"') {
+            bail!("embedded quotes must be doubled");
+        }
+        result.push(c);
+    }
+    Ok(result)
 }

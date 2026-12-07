@@ -33,10 +33,11 @@ impl Env {
 }
 
 fn token_for(store: &Path, value: &str) -> String {
+    let quoted = format!("\"{}\"", value.replace('"', "\"\""));
     fs::read_to_string(store)
         .unwrap()
         .lines()
-        .find_map(|l| l.split_once('\t').filter(|(k, _)| *k == value).map(|(_, v)| v.to_string()))
+        .find_map(|l| l.split_once('\t').filter(|(k, _)| *k == quoted).map(|(_, v)| v.to_string()))
         .expect("token")
 }
 
@@ -151,3 +152,79 @@ fn errors_without_init() {
 }
 
 use predicates::prelude::*;
+
+#[test]
+fn quoted_secrets_roundtrip() {
+    let e = Env::new();
+    e.ossm().arg("init").assert().success();
+    let values = ["#demo-secret", "a\"quoted\"value", r"C:\secret\value", "한글비밀"];
+    for value in values {
+        e.ossm().args(["add", value]).assert().success();
+        e.ossm().args(["add", value]).assert().success().stdout(predicates::str::contains("exists"));
+    }
+    let original = values.join(" | ");
+    e.write("a.txt", original.as_bytes());
+    e.ossm().arg("mask").assert().success();
+    for value in values {
+        assert!(!e.read("a.txt").contains(value));
+        assert!(e.read("a.txt").contains(&token_for(&e.store(), value)));
+    }
+    e.ossm().arg("unmask").assert().success();
+    assert_eq!(e.read("a.txt"), original);
+}
+
+#[test]
+fn legacy_store_migrates_without_changing_literal_quotes() {
+    let e = Env::new();
+    e.ossm().arg("init").assert().success();
+    let token = "[[MASKED-5d1149c5-c5b7-4d91-b293-7a7b6d36ad87]]";
+    fs::write(e.store(), format!("# legacy comment\n\"literal\"\t{token}\n")).unwrap();
+    e.ossm().args(["add", "#new"]).assert().success();
+    assert_eq!(token_for(&e.store(), "\"literal\""), token);
+    e.write("a.txt", b"\"literal\" #new");
+    e.ossm().arg("mask").assert().success();
+    e.ossm().arg("unmask").assert().success();
+    assert_eq!(e.read("a.txt"), "\"literal\" #new");
+}
+
+#[test]
+fn missing_target_warns_and_succeeds_without_init() {
+    let e = Env::new();
+    for command in ["mask", "unmask"] {
+        e.ossm().args([command, "-f", "missing"]).assert().success()
+            .stderr(predicates::str::contains("WARNING").and(predicates::str::contains("no files processed")))
+            .stdout(predicates::str::contains("done:").not());
+    }
+}
+
+#[test]
+fn existing_temporary_named_files_are_preserved() {
+    let e = Env::new();
+    e.ossm().arg("init").assert().success();
+    let old_store_tmp = e.store().with_extension("ossm.tmp");
+    fs::write(&old_store_tmp, "keep store sibling").unwrap();
+    e.ossm().args(["add", "secret"]).assert().success();
+    assert_eq!(fs::read_to_string(old_store_tmp).unwrap(), "keep store sibling");
+    e.write("a.txt", b"secret");
+    e.write("a.txt.ossm-tmp", b"keep file sibling");
+    e.ossm().args(["mask", "-f", "a.txt"]).assert().success();
+    assert_eq!(e.read("a.txt.ossm-tmp"), "keep file sibling");
+    e.ossm().args(["unmask", "-f", "a.txt"]).assert().success();
+    assert_eq!(e.read("a.txt"), "secret");
+    assert_eq!(fs::read_dir(e.proj.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn short_secrets_are_displayed_without_stars() {
+    let e = Env::new();
+    e.ossm().arg("init").assert().success();
+    for value in ["a", "ab", "한글", "abc"] {
+        e.ossm().args(["add", value]).assert().success();
+    }
+    e.ossm().arg("list").assert().success().stdout(
+        predicates::str::contains("a\t[[MASKED-")
+            .and(predicates::str::contains("ab\t[[MASKED-"))
+            .and(predicates::str::contains("한글\t[[MASKED-"))
+            .and(predicates::str::contains("ab***\t[[MASKED-"))
+    );
+}

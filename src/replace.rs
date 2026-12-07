@@ -40,7 +40,7 @@ pub fn run(entries: &[(String, String)], root: &Path, dir: Direction, dry_run: b
     }
     let ac = AhoCorasick::builder().match_kind(MatchKind::LeftmostLongest).build(&pats)?;
 
-    let files = collect_files(root);
+    let files = collect_files(root)?;
     let changed: Vec<(PathBuf, usize)> = files
         .par_iter()
         .filter_map(|p| process(&ac, &pats, &reps, p, dry_run).transpose())
@@ -50,17 +50,19 @@ pub fn run(entries: &[(String, String)], root: &Path, dir: Direction, dry_run: b
     Ok(Report { scanned: files.len(), changed })
 }
 
-fn collect_files(root: &Path) -> Vec<PathBuf> {
+fn collect_files(root: &Path) -> Result<Vec<PathBuf>> {
     if root.is_file() {
-        return vec![root.to_path_buf()];
+        return Ok(vec![root.to_path_buf()]);
     }
     ignore::WalkBuilder::new(root)
         .hidden(false)
         .filter_entry(|e| !SKIP_DIRS.iter().any(|d| e.file_name() == *d))
         .build()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
-        .map(|e| e.into_path())
+        .filter_map(|entry| match entry {
+            Ok(e) if e.file_type().is_some_and(|t| t.is_file()) => Some(Ok(e.into_path())),
+            Ok(_) => None,
+            Err(e) => Some(Err(e.into())),
+        })
         .collect()
 }
 
@@ -83,14 +85,7 @@ fn process(ac: &AhoCorasick, pats: &[&str], reps: &[&str], path: &Path, dry_run:
         return Ok(None);
     }
     if !dry_run {
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(".ossm-tmp");
-        let tmp = PathBuf::from(tmp);
-        fs::write(&tmp, &out)?;
-        if let Ok(meta) = fs::metadata(path) {
-            let _ = fs::set_permissions(&tmp, meta.permissions());
-        }
-        fs::rename(&tmp, path)?;
+        crate::atomic::write(path, &out)?;
     }
     Ok(Some((path.to_path_buf(), n)))
 }

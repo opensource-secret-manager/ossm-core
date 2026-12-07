@@ -1,5 +1,6 @@
 mod store;
 mod replace;
+mod atomic;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -87,6 +88,10 @@ fn run() -> Result<()> {
 }
 
 fn run_replace(store_path: &std::path::Path, t: Target, dir: replace::Direction) -> Result<()> {
+    if !t.path.try_exists().with_context(|| format!("checking {}", t.path.display()))? {
+        eprintln!("WARNING: path does not exist: {}; no files processed", t.path.display());
+        return Ok(());
+    }
     let s = store::Store::load(store_path)?;
     if s.entries.is_empty() {
         println!("no secrets registered — run `ossm add <value>` first");
