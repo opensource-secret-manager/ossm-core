@@ -47,4 +47,4 @@ ossm mask --dry-run          # 바뀔 파일만 미리 보기
 
 ## License
 
-MIT
+Apache License 2.0. See [LICENSE](LICENSE).
