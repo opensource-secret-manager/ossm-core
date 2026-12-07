@@ -10,11 +10,21 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 Write-Host "Downloading ossm.exe from $repo ..."
 Invoke-WebRequest "$base/ossm.exe" -OutFile $exe -UseBasicParsing
 
+$checksumFile = [System.IO.Path]::GetTempFileName()
 try {
-    $expected = ((Invoke-WebRequest "$base/ossm.exe.sha256" -UseBasicParsing).Content -split '\s+')[0]
-    $actual = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
-    if ($expected -and $expected -ne $actual) { Remove-Item $exe; throw "SHA256 mismatch" }
-} catch [System.Net.WebException] { Write-Warning 'checksum file not found, skipping verification' }
+    Invoke-WebRequest "$base/ossm.exe.sha256" -OutFile $checksumFile -UseBasicParsing
+    $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0]
+    if ($expected -notmatch '^[0-9a-fA-F]{64}$') {
+        throw 'Invalid SHA256 checksum file'
+    }
+    $actual = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    if ($expected -ne $actual) { throw 'SHA256 mismatch' }
+} catch {
+    Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
+    throw
+} finally {
+    Remove-Item -LiteralPath $checksumFile -Force -ErrorAction SilentlyContinue
+}
 
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 if (($userPath -split ';') -notcontains $dir) {
