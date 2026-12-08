@@ -41,6 +41,10 @@ ossm mask -f ./              # 비밀값 → 토큰
 ossm unmask -f ./            # 토큰 → 비밀값
 ossm list                    # 1~2글자는 그대로, 긴 값은 앞 2글자만 표시
 ossm mask --dry-run          # 바뀔 파일만 미리 보기
+ossm import .env             # .env 값 일괄 등록 (숫자·true/false·6자 미만 값은 건너뜀)
+ossm import .env --keys API_KEY,DB_PASS   # 지정한 키만 등록 (--all: 모두)
+ossm import .env --dry-run --json         # 키 이름과 추천 여부만 출력 (값은 출력하지 않음)
+ossm scan --stdin --json     # 입력 텍스트 속 비밀값·토큰 위치(UTF-16)만 출력 — 편집기 표시용
 ```
 
 - Windows 저장 위치: 기존과 동일한 현재 드라이브 루트의 `secrets\<폴더명>\secrets.ossm`
@@ -49,6 +53,8 @@ ossm mask --dry-run          # 바뀔 파일만 미리 보기
 - `--project`로 이름을, `OSSM_HOME`으로 저장 루트를 변경합니다. 같은 이름의 프로젝트 폴더는 같은 저장소를 사용하므로 필요하면 `--project`로 구분하세요.
 - macOS·Linux에서는 프로젝트 저장 폴더를 `0700`, 비밀값 파일을 `0600` 권한으로 생성합니다.
 - 프로그램 연동은 `ossm add --stdin`으로 비밀값을 전달할 수 있습니다. 입력은 공백을 포함해 그대로 사용하며 탭·줄바꿈은 허용하지 않습니다.
+- `ossm import`는 `KEY=VALUE`, `export KEY=VALUE`, 작은·큰따옴표 값, `#` 주석을 읽습니다. `PORT=3000` 같은 값을 등록하면 프로젝트의 모든 `3000`이 치환되므로 숫자·불리언·6자 미만 값은 기본으로 건너뜁니다. 출력에는 키 이름만 나오고 값은 나오지 않습니다.
+- `ossm scan --stdin --json`은 `{"initialized","count","matches":[{"start","end","kind":"secret"|"token"}]}`를 출력합니다. 저장소가 없으면 `initialized:false`로 성공 종료합니다.
 - 편집기 연동은 `ossm mask --stdin` / `ossm unmask --stdin`을 사용합니다. 입력한 텍스트만 변환해 표준출력으로 반환하며 파일은 수정하지 않습니다. 여러 줄 텍스트도 처리합니다.
 - 파일 형식: v2 헤더 다음에 `"원래값"<TAB>토큰`, 한 줄에 하나. 값 안의 `"`는 `""`로 저장하고 역슬래시는 그대로 유지합니다. `#`으로 시작하는 값도 큰따옴표 안에 저장됩니다.
 - 이전 형식도 읽을 수 있으며, 새 값을 저장할 때 v2 형식으로 변환합니다. 헤더와 큰따옴표 밖의 `#` 주석은 비밀값으로 읽지 않습니다.

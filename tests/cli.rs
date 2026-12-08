@@ -304,3 +304,108 @@ fn short_secrets_are_displayed_without_stars() {
             .and(predicates::str::contains("ab***\t[[MASKED-"))
     );
 }
+
+// ── scan ─────────────────────────────────────────────────────────────
+
+#[test]
+fn scan_reports_utf16_ranges_of_secrets_and_tokens_without_values() {
+    let e = Env::new();
+    e.ossm().arg("init").assert().success();
+    e.ossm().args(["add", "ak_live_123456"]).assert().success();
+    e.ossm().args(["add", "921212-1234567"]).assert().success();
+    let tok = token_for(&e.store(), "921212-1234567");
+    // "한글" is 2 UTF-16 units but 6 UTF-8 bytes, so offsets must be UTF-16.
+    let input = format!("한글 ak_live_123456 {tok}\n");
+    let out = e.ossm().args(["scan", "--stdin", "--json"]).write_stdin(input.clone()).assert().success();
+    let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    assert!(!stdout.contains("ak_live_123456"), "scan must not print secret values");
+    let s1 = 3; // after "한글 "
+    let e1 = s1 + "ak_live_123456".len();
+    let s2 = e1 + 1;
+    let e2 = s2 + tok.len();
+    assert_eq!(
+        stdout.trim(),
+        format!(r#"{{"initialized":true,"count":2,"matches":[{{"start":{s1},"end":{e1},"kind":"secret"}},{{"start":{s2},"end":{e2},"kind":"token"}}]}}"#)
+    );
+}
+
+#[test]
+fn scan_without_store_reports_uninitialized() {
+    let e = Env::new();
+    e.ossm()
+        .args(["scan", "--stdin", "--json"])
+        .write_stdin("anything")
+        .assert()
+        .success()
+        .stdout(r#"{"initialized":false,"count":0,"matches":[]}"#.to_string() + "\n");
+}
+
+// ── import ───────────────────────────────────────────────────────────
+
+const DOTENV: &str = "# comment\nexport API_KEY=ak_live_123456\nDB_PASS=\"p@ss word!\"\nSINGLE='sq-secret-1'\nPORT=3000\nDEBUG=true\nSHORT=abc\nEMPTY=\nINLINE=tok_abcdef # trailing comment\nnot a pair\n";
+
+#[test]
+fn import_dry_run_json_lists_keys_and_suggestions_only() {
+    let e = Env::new();
+    e.ossm().arg("init").assert().success();
+    e.write(".env", DOTENV.as_bytes());
+    let out = e.ossm().args(["import", ".env", "--dry-run", "--json"]).assert().success();
+    let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    for secret in ["ak_live_123456", "p@ss word!", "sq-secret-1", "tok_abcdef"] {
+        assert!(!stdout.contains(secret), "dry-run must not print values");
+    }
+    assert_eq!(
+        stdout.trim(),
+        concat!(
+            r#"{"keys":["#,
+            r#"{"key":"API_KEY","suggested":true,"registered":false,"reason":null},"#,
+            r#"{"key":"DB_PASS","suggested":true,"registered":false,"reason":null},"#,
+            r#"{"key":"SINGLE","suggested":true,"registered":false,"reason":null},"#,
+            r#"{"key":"PORT","suggested":false,"registered":false,"reason":"number"},"#,
+            r#"{"key":"DEBUG","suggested":false,"registered":false,"reason":"boolean"},"#,
+            r#"{"key":"SHORT","suggested":false,"registered":false,"reason":"short"},"#,
+            r#"{"key":"INLINE","suggested":true,"registered":false,"reason":null}"#,
+            "]}"
+        )
+    );
+    assert!(fs::read_to_string(e.store()).unwrap().lines().all(|l| l.starts_with('#') || l.is_empty()));
+}
+
+#[test]
+fn import_registers_suggested_values_by_default() {
+    let e = Env::new();
+    e.ossm().arg("init").assert().success();
+    e.write(".env", DOTENV.as_bytes());
+    e.ossm().args(["import", ".env"]).assert().success()
+        .stdout(predicates::str::contains("added   API_KEY").and(predicates::str::contains("skipped PORT (number)")));
+    for v in ["ak_live_123456", "p@ss word!", "sq-secret-1", "tok_abcdef"] {
+        token_for(&e.store(), v);
+    }
+    let store = fs::read_to_string(e.store()).unwrap();
+    assert!(!store.contains("\"3000\"") && !store.contains("\"true\"") && !store.contains("\"abc\""));
+    // second run: already registered
+    e.ossm().args(["import", ".env"]).assert().success().stdout(predicates::str::contains("exists  API_KEY"));
+    let out = e.ossm().args(["import", ".env", "--dry-run", "--json"]).assert().success();
+    assert!(String::from_utf8_lossy(&out.get_output().stdout).contains(r#"{"key":"API_KEY","suggested":true,"registered":true,"reason":null}"#));
+}
+
+#[test]
+fn import_with_keys_registers_exactly_those() {
+    let e = Env::new();
+    e.ossm().arg("init").assert().success();
+    e.write(".env", DOTENV.as_bytes());
+    e.ossm().args(["import", ".env", "--keys", "PORT,DB_PASS"]).assert().success();
+    token_for(&e.store(), "3000");
+    token_for(&e.store(), "p@ss word!");
+    assert!(!fs::read_to_string(e.store()).unwrap().contains("ak_live_123456"));
+    e.ossm().args(["import", ".env", "--keys", "NOPE"]).assert().failure();
+}
+
+#[test]
+fn import_requires_init_and_existing_file() {
+    let e = Env::new();
+    e.write(".env", DOTENV.as_bytes());
+    e.ossm().args(["import", ".env"]).assert().failure();
+    e.ossm().arg("init").assert().success();
+    e.ossm().args(["import", "missing.env"]).assert().failure();
+}

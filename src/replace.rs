@@ -50,6 +50,35 @@ pub fn transform(entries: &[(String, String)], input: &str, dir: Direction) -> R
     Ok(ac.replace_all(input, &reps))
 }
 
+/// A registered secret or token found in text. Offsets are UTF-16 code units (editor-native).
+pub struct Found {
+    pub start: usize,
+    pub end: usize,
+    pub secret: bool,
+}
+
+/// Locate registered secrets and their tokens in `input` without changing it.
+pub fn scan(entries: &[(String, String)], input: &str) -> Result<Vec<Found>> {
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Mask patterns alternate [secret, token, secret, token, ...].
+    let (ac, _, _) = matcher(entries, Direction::Mask)?;
+    let mut found = Vec::new();
+    let (mut byte, mut unit) = (0usize, 0usize);
+    let mut advance = |to: usize| {
+        unit += input[byte..to].chars().map(char::len_utf16).sum::<usize>();
+        byte = to;
+        unit
+    };
+    for m in ac.find_iter(input) {
+        let start = advance(m.start());
+        let end = advance(m.end());
+        found.push(Found { start, end, secret: m.pattern().as_usize() % 2 == 0 });
+    }
+    Ok(found)
+}
+
 pub fn run(entries: &[(String, String)], root: &Path, dir: Direction, dry_run: bool) -> Result<Report> {
     let (ac, pats, reps) = matcher(entries, dir)?;
     let files = collect_files(root)?;
