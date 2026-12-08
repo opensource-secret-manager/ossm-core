@@ -5,7 +5,7 @@ mod atomic;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
-use std::io::Read;
+use std::io::{Read, Write};
 
 #[derive(Parser)]
 #[command(name = "ossm", version, about = "Open Source Secret Manager — mask secrets in your project with [[MASKED-UUID]] tokens")]
@@ -42,6 +42,9 @@ struct Target {
     /// Folder or file to process
     #[arg(short = 'f', long = "file", default_value = ".")]
     path: PathBuf,
+    /// Transform stdin and write only the resulting text to stdout; do not touch files
+    #[arg(long, conflicts_with_all = ["path", "dry_run"])]
+    stdin: bool,
     /// Show what would change without writing
     #[arg(long)]
     dry_run: bool,
@@ -103,6 +106,15 @@ fn run() -> Result<()> {
 }
 
 fn run_replace(store_path: &std::path::Path, t: Target, dir: replace::Direction) -> Result<()> {
+    if t.stdin {
+        let s = store::Store::load(store_path)?;
+        let mut input = String::new();
+        std::io::stdin().take(8 * 1024 * 1024 + 1).read_to_string(&mut input)?;
+        anyhow::ensure!(input.len() <= 8 * 1024 * 1024, "text input exceeds 8 MiB");
+        let output = replace::transform(&s.entries, &input, dir)?;
+        std::io::stdout().write_all(output.as_bytes())?;
+        return Ok(());
+    }
     if !t.path.try_exists().with_context(|| format!("checking {}", t.path.display()))? {
         eprintln!("WARNING: path does not exist: {}; no files processed", t.path.display());
         return Ok(());

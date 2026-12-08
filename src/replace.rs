@@ -18,7 +18,7 @@ pub struct Report {
 const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target"];
 
 /// Replace all secrets (or tokens) under `root` in one Aho-Corasick pass per file.
-pub fn run(entries: &[(String, String)], root: &Path, dir: Direction, dry_run: bool) -> Result<Report> {
+fn matcher(entries: &[(String, String)], dir: Direction) -> Result<(AhoCorasick, Vec<&str>, Vec<&str>)> {
     // Patterns → replacements. For masking, existing tokens are also patterns that map to
     // themselves, so a secret that happens to appear inside a token (e.g. "12") is never
     // replaced there — this makes `mask` idempotent. LeftmostLongest prefers the longer match.
@@ -39,7 +39,19 @@ pub fn run(entries: &[(String, String)], root: &Path, dir: Direction, dry_run: b
         }
     }
     let ac = AhoCorasick::builder().match_kind(MatchKind::LeftmostLongest).build(&pats)?;
+    Ok((ac, pats, reps))
+}
 
+pub fn transform(entries: &[(String, String)], input: &str, dir: Direction) -> Result<String> {
+    if entries.is_empty() {
+        return Ok(input.to_string());
+    }
+    let (ac, _, reps) = matcher(entries, dir)?;
+    Ok(ac.replace_all(input, &reps))
+}
+
+pub fn run(entries: &[(String, String)], root: &Path, dir: Direction, dry_run: bool) -> Result<Report> {
+    let (ac, pats, reps) = matcher(entries, dir)?;
     let files = collect_files(root)?;
     let changed: Vec<(PathBuf, usize)> = files
         .par_iter()

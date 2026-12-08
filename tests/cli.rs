@@ -154,6 +154,32 @@ fn errors_without_init() {
 use predicates::prelude::*;
 
 #[test]
+fn stdin_transform_returns_only_text_and_never_edits_files() {
+    let e = Env::new();
+    e.ossm().arg("init").assert().success();
+    e.ossm().args(["add", "#secret"]).assert().success();
+    e.write("unchanged.txt", b"#secret");
+    let original = "  before\n#secret\n한글 after\r\n";
+    let result = e.ossm().args(["mask", "--stdin"]).write_stdin(original).assert().success().get_output().stdout.clone();
+    let masked = String::from_utf8(result).unwrap();
+    assert_eq!(masked, original.replace("#secret", &token_for(&e.store(), "#secret")));
+    e.ossm().args(["mask", "--stdin"]).write_stdin(masked.clone()).assert().success().stdout(masked.clone());
+    e.ossm().args(["unmask", "--stdin"]).write_stdin(masked).assert().success().stdout(original);
+    assert_eq!(e.read("unchanged.txt"), "#secret");
+    e.ossm().args(["mask", "--stdin", "-f", "unchanged.txt"]).assert().failure();
+    e.ossm().args(["mask", "--stdin", "--dry-run"]).assert().failure();
+}
+
+#[test]
+fn empty_store_stdin_transform_is_lossless() {
+    let e = Env::new();
+    e.ossm().arg("init").assert().success();
+    for command in ["mask", "unmask"] {
+        e.ossm().args([command, "--stdin"]).write_stdin("unchanged\n").assert().success().stdout("unchanged\n");
+    }
+}
+
+#[test]
 fn stdin_registration_preserves_exact_value() {
     let e = Env::new();
     e.ossm().arg("init").assert().success();
